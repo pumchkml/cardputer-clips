@@ -94,7 +94,7 @@ li .pick input{width:22px;height:22px;min-height:0}
     <button id="keyBtn" type="button" class="ghost">Gemini key</button>
   </div>
   <form id="keybox" class="hide">
-    <label>Gemini API key (from aistudio.google.com › Get API key). Kept in your Mac's Keychain.<input id="gkey" type="password" autocomplete="off" spellcheck="false" required></label>
+    <label>Gemini API key (from aistudio.google.com › Get API key). Kept in your Mac's Keychain, or on this phone.<input id="gkey" type="password" autocomplete="off" spellcheck="false" required></label>
     <div class="acts"><button type="submit">Save key</button><button type="button" class="ghost" id="keyCancel">Cancel</button></div>
   </form>
   <div class="msg" id="msg"></div>
@@ -273,11 +273,11 @@ function render(){
     if (d!==day){ day=d; html += '<li class="day">'+esc(d)+'</li>'; }
     const t = c.start ? (c.approx?'Uploaded ':'')+c.start.toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'}) : esc(c.name);
     const meta = [dur(c.secs), c.bytes ? (c.bytes/1048576).toFixed(1)+' MB' : '', c.approx ? 'clock not set when recorded' : ''].filter(Boolean).join(' · ');
-    html += '<li data-i="'+i+'"><label class="pick">'+(desktop?.childProcess?'<input type="checkbox" aria-label="Select clip">':'')+'<span><span class="t">'+esc(t)+'</span>'+(c.tx!=null?'<span class="badge">Transcript</span>':'')+'<br><span class="m">'+esc(meta)+'</span></span></label>'
-         + '<div class="acts"><button type="button" data-a="play">Play</button>'+(desktop?.childProcess||c.tx!=null?'<button type="button" class="ghost" data-a="tx">'+(c.tx!=null?'Transcript':'Transcribe')+'</button>':'')+'<button type="button" class="ghost" data-a="save">Save WAV</button><button type="button" class="danger" data-a="del">Delete</button></div></li>';
+    html += '<li data-i="'+i+'"><label class="pick"><input type="checkbox" aria-label="Select clip"><span><span class="t">'+esc(t)+'</span>'+(c.tx!=null?'<span class="badge">Transcript</span>':'')+'<br><span class="m">'+esc(meta)+'</span></span></label>'
+         + '<div class="acts"><button type="button" data-a="play">Play</button><button type="button" class="ghost" data-a="tx">'+(c.tx!=null?'Transcript':'Transcribe')+'</button><button type="button" class="ghost" data-a="save">Save WAV</button><button type="button" class="danger" data-a="del">Delete</button></div></li>';
   });
   $('list').innerHTML = html;
-  $('tools').classList.toggle('hide', !clips.length || !desktop?.childProcess);
+  $('tools').classList.toggle('hide', !clips.length);
   updSel();
 }
 function updSel(){ const n = $('list').querySelectorAll('input[type=checkbox]:checked').length; $('txSel').disabled = !n; $('txSel').textContent = n ? 'Transcribe selected ('+n+')' : 'Transcribe selected'; }
@@ -312,19 +312,26 @@ const GKC = 'cardputer-clips-gemini', G = 'https://generativelanguage.googleapis
 let gkey = null, gmodel = null;
 async function getKey(){
   if (gkey) return gkey;
+  if (!desktop?.childProcess) return gkey = LS.get('cc.gkey');
   const r = await desktop.childProcess.exec('/usr/bin/security find-generic-password -s '+GKC+' -a gemini -w').catch(()=>null);
   return gkey = (r && r.code===0 ? r.stdout.trim() : null);
 }
 async function markTranscripts(){
-  if (!desktop?.fs) return;
+  if (!desktop?.fs){ for (const c of clips) c.tx = LS.get('cc.tx.'+c.path); return; }
   for (const c of clips){
     const f = cacheDir()+'/'+base(c)+'.txt';
     c.tx = (await desktop.fs.exists(f).catch(()=>false)) ? await desktop.fs.readFile(f,'utf8').catch(()=>null) : null;
   }
 }
+function b64(u8){ let s=''; for (let i=0;i<u8.length;i+=32768) s+=String.fromCharCode.apply(null,u8.subarray(i,i+32768)); return btoa(s); }
+async function greq(method, url, headers, body){
+  if (desktop?.childProcess) return curl(method, url, headers, body);
+  const r = await fetch(url, {method, headers, body});
+  return {status:r.status, text:await r.text(), headers:r.headers};
+}
 async function pickModel(key){
   if (gmodel) return gmodel;
-  const r = await curl('GET', G+'/v1beta/models?pageSize=1000', {'x-goog-api-key':key});
+  const r = await greq('GET', G+'/v1beta/models?pageSize=1000', {'x-goog-api-key':key});
   if (r.status!==200) throw new Error('Gemini key rejected ('+r.status+'): '+r.text.slice(0,200));
   const names = (JSON.parse(r.text).models||[]).filter(m=>(m.supportedGenerationMethods||[]).includes('generateContent')).map(m=>m.name.replace('models/',''));
   const v = n => (n.match(/gemini-(\d+(?:\.\d+)?)/)||[])[1]*1||0;
@@ -339,32 +346,44 @@ async function transcribe(c, btn){
   const label = btn.textContent; btn.disabled = true;
   try{
     btn.textContent = 'Uploading…';
-    const f = cacheDir()+'/'+base(c)+'.pcm.wav', hd = cacheDir()+'/upload-headers.txt';
-    await desktop.fs.mkdir(cacheDir(),{recursive:true});
-    await desktop.fs.writeFile(f, wav);
     const model = await pickModel(key);
-    let r = await curl('POST', G+'/upload/v1beta/files', {'x-goog-api-key':key,'X-Goog-Upload-Protocol':'resumable','X-Goog-Upload-Command':'start','X-Goog-Upload-Header-Content-Length':String(wav.length),'X-Goog-Upload-Header-Content-Type':'audio/wav','Content-Type':'application/json'}, JSON.stringify({file:{display_name:c.name}}), null, {dumpHeaders:hd});
-    const up = ((await desktop.fs.readFile(hd,'utf8')).match(/^x-goog-upload-url:\s*(\S+)/mi)||[])[1];
-    if (r.status!==200 || !up) throw new Error('Gemini upload start failed ('+r.status+'): '+r.text.slice(0,200));
-    r = await curl('POST', up, {'Content-Length':String(wav.length),'X-Goog-Upload-Offset':'0','X-Goog-Upload-Command':'upload, finalize'}, null, null, {dataFile:f});
-    await desktop.fs.rm(f,{force:true}).catch(()=>{});
-    if (r.status!==200) throw new Error('Gemini upload failed ('+r.status+'): '+r.text.slice(0,200));
-    let file = JSON.parse(r.text).file;
+    const startH = {'x-goog-api-key':key,'X-Goog-Upload-Protocol':'resumable','X-Goog-Upload-Command':'start','X-Goog-Upload-Header-Content-Length':String(wav.length),'X-Goog-Upload-Header-Content-Type':'audio/wav','Content-Type':'application/json'};
+    const meta = JSON.stringify({file:{display_name:c.name}});
+    let r, up;
+    if (desktop?.childProcess){
+      const f = cacheDir()+'/'+base(c)+'.pcm.wav', hd = cacheDir()+'/upload-headers.txt';
+      await desktop.fs.mkdir(cacheDir(),{recursive:true});
+      await desktop.fs.writeFile(f, wav);
+      r = await curl('POST', G+'/upload/v1beta/files', startH, meta, null, {dumpHeaders:hd});
+      up = ((await desktop.fs.readFile(hd,'utf8')).match(/^x-goog-upload-url:\s*(\S+)/mi)||[])[1];
+      if (r.status!==200 || !up) throw new Error('Gemini upload start failed ('+r.status+'): '+r.text.slice(0,200));
+      r = await curl('POST', up, {'Content-Length':String(wav.length),'X-Goog-Upload-Offset':'0','X-Goog-Upload-Command':'upload, finalize'}, null, null, {dataFile:f});
+      await desktop.fs.rm(f,{force:true}).catch(()=>{});
+    } else {
+      r = await greq('POST', G+'/upload/v1beta/files', startH, meta).catch(e=>({status:0,text:e.message,headers:new Headers()}));
+      up = r.headers.get('x-goog-upload-url');
+      if (up) r = await greq('POST', up, {'X-Goog-Upload-Offset':'0','X-Goog-Upload-Command':'upload, finalize'}, new Blob([wav],{type:'audio/wav'}));
+      else if (wav.length < 14e6) r = null;   // browser can't see the upload address: send short clips inline instead
+      else throw new Error('Gemini upload start failed ('+r.status+'): '+r.text.slice(0,200)+' Clips over about 7 minutes may need the Mac app.');
+    }
+    if (r && r.status!==200) throw new Error('Gemini upload failed ('+r.status+'): '+r.text.slice(0,200));
+    let file = r ? JSON.parse(r.text).file : {state:'ACTIVE', inline:true};
     btn.textContent = 'Processing…';
     for (let i=0; file.state==='PROCESSING' && i<120; i++){
       await new Promise(s=>setTimeout(s,3000));
-      const g = await curl('GET', G+'/v1beta/'+file.name, {'x-goog-api-key':key});
+      const g = await greq('GET', G+'/v1beta/'+file.name, {'x-goog-api-key':key});
       if (g.status===200) file = JSON.parse(g.text);
     }
     if (file.state==='FAILED') throw new Error('Gemini could not read the audio.');
     btn.textContent = 'Transcribing…';
-    r = await curl('POST', G+'/v1beta/models/'+model+':generateContent', {'x-goog-api-key':key,'Content-Type':'application/json'},
-      JSON.stringify({contents:[{parts:[{text:PROMPT},{file_data:{mime_type:'audio/wav',file_uri:file.uri}}]}]}));
-    curl('DELETE', G+'/v1beta/'+file.name, {'x-goog-api-key':key}).catch(()=>{});
+    r = await greq('POST', G+'/v1beta/models/'+model+':generateContent', {'x-goog-api-key':key,'Content-Type':'application/json'},
+      JSON.stringify({contents:[{parts:[{text:PROMPT}, file.inline ? {inline_data:{mime_type:'audio/wav',data:b64(wav)}} : {file_data:{mime_type:'audio/wav',file_uri:file.uri}}]}]}));
+    if (!file.inline) greq('DELETE', G+'/v1beta/'+file.name, {'x-goog-api-key':key}).catch(()=>{});
     const j = JSON.parse(r.text||'{}');
     if (r.status!==200) throw new Error('Gemini error ('+r.status+'): '+(j.error?.message||r.text).slice(0,300));
     const text = (j.candidates?.[0]?.content?.parts||[]).map(p=>p.text||'').join('').trim() || '(no transcript returned: '+(j.candidates?.[0]?.finishReason||'unknown')+')';
     c.tx = text;
+    if (!desktop?.fs){ LS.set('cc.tx.'+c.path, text); return text; }
     await desktop.fs.writeFile(cacheDir()+'/'+base(c)+'.txt', text, 'utf8');
     await desktop.fs.mkdir(outDir(),{recursive:true});
     await desktop.fs.writeFile(outDir()+'/'+base(c)+'.txt', text, 'utf8');
@@ -388,6 +407,7 @@ $('keybox').addEventListener('submit', async e=>{
   const k = $('gkey').value.trim(); if (!k) return;
   try{
     await pickModel(k);
+    if (!desktop?.childProcess){ LS.set('cc.gkey', k); gkey = k; $('gkey').value=''; showKey(false); say('Gemini key saved on this device. Using '+gmodel+'.'); return; }
     const r = await desktop.childProcess.exec('/usr/bin/security add-generic-password -U -s '+GKC+' -a gemini -w "$K"', {env:{K:k}});
     if (r.code!==0) throw new Error('Keychain: '+r.stderr.trim());
     gkey = k; $('gkey').value=''; showKey(false); say('Gemini key saved in your Keychain. Using '+gmodel+'.');
@@ -402,7 +422,7 @@ $('txSel').onclick = async () => {
     try{ say('Transcribing '+(done+1)+' of '+lis.length+'…'); await transcribe(c, b); showTx(c, li); markDone(li); li.querySelector('input').checked=false; done++; }
     catch(err){ say(err.message, true); break; }
   }
-  if (done===lis.length) say('Transcribed '+done+' clip'+(done>1?'s':'')+'. Text files are in Downloads › Cardputer clips.');
+  if (done===lis.length) say('Transcribed '+done+' clip'+(done>1?'s':'')+(desktop?.fs?'. Text files are in Downloads › Cardputer clips.':'.'));
   updSel();
 };
 $('list').addEventListener('change', updSel);
@@ -432,7 +452,6 @@ $('list').addEventListener('click', async e=>{
         setTimeout(()=>URL.revokeObjectURL(l.href), 60000);
       }
     } else if (a==='tx'){
-      if (!desktop?.childProcess) throw new Error('Transcription works in the installed Mac app.');
       if (c.tx!=null){ if (li.querySelector('.tx')) li.querySelector('.tx').remove(); else showTx(c, li); return; }
       await transcribe(c, btn); showTx(c, li); markDone(li);
     } else if (a==='redo'){
@@ -494,7 +513,7 @@ $('sync').onclick = () => syncPhone(false);
 function showSignedIn(on){
   $('login').classList.toggle('hide', on);
   $('reload').classList.toggle('hide', !on);
-  $('tools').classList.toggle('hide', !on || !desktop?.childProcess);
+  $('tools').classList.toggle('hide', !on);
   $('out').classList.toggle('hide', !on);
   if (!on) $('list').innerHTML='';
 }
@@ -537,7 +556,7 @@ async function start(){
   let online = false;
   try{ await fetch('https://yvtyaktvmtpojozgyxxr.supabase.co/auth/v1/health',{method:'GET'}); online = true; }catch{}
   if (online){
-    for (const id of ['sync','keyBtn','txSel']) $(id).classList.add('hide');
+    $('sync').classList.add('hide');
     const tok = cfg && await loadRefresh();
     if (tok){ try{ say('Signing in…'); await auth({refresh_token:tok}, 'refresh_token'); showSignedIn(true); await loadClips(); return; }catch(e){ LS.del('cc.rt'); say('Saved sign-in expired; sign in again.', true); } }
     $('login').classList.remove('hide'); return;
