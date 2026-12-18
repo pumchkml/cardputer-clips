@@ -1,0 +1,555 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cardputer clips</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Clips">
+<meta name="theme-color" content="#b8f5d0">
+<link rel="apple-touch-icon" href="icon.png">
+<meta name="claude:search" content="A small desktop app that lists audio clips recorded by a pocket recorder and stored in a private cloud bucket, newest first. Sign in, then play, save, delete, sync to a phone through iCloud Drive or transcribe any clip with an AI model in English or Chinese, one at a time or several selected. Black and white with a mint panel, like a simple voice memo browser.">
+<script type="application/json" id="claude-artifacts-manifest">{"permissions": ["full-access"]}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=Space+Grotesk:wght@700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0b0b0b);--ink:light-dark(#0b0b0b,#f2f2f2);--mint:#b8f5d0;--mute:light-dark(#5b5b5b,#a6a6a6);--line:light-dark(#e4e4e4,#262626);--field:light-dark(#fff,#151515)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2{font-family:"Space Grotesk",Inter,sans-serif;font-weight:700;line-height:1.05;margin:0}
+h1{font-size:clamp(32px,6vw,48px)}
+header{background:var(--mint);color:#0b0b0b;padding:40px 20px 24px;app-region:drag}
+header *{app-region:no-drag}
+.wrap{max-width:900px;margin:0 auto}
+header p{margin:8px 0 0;color:#1d3a29}
+header .bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between}
+main{padding:20px}
+button{font:600 15px Inter,sans-serif;min-height:44px;padding:0 16px;border-radius:10px;border:1.5px solid var(--ink);background:var(--ink);color:var(--bg);cursor:pointer}
+button.ghost{background:transparent;color:var(--ink)}
+header button.ghost{border-color:#0b0b0b;color:#0b0b0b}
+button:disabled{opacity:.45;cursor:default}
+button:focus-visible,input:focus-visible{outline:3px solid #1f9d5b;outline-offset:2px}
+form{display:grid;gap:14px;max-width:440px}
+label{display:grid;gap:4px;font-size:14px;color:var(--mute)}
+input{font:16px Inter,sans-serif;min-height:44px;padding:0 12px;border:1.5px solid var(--line);border-radius:10px;background:var(--field);color:var(--ink)}
+.msg{min-height:1.5em;color:var(--mute);margin:12px 0}
+.msg.err{color:#c62828}
+ul{list-style:none;margin:0;padding:0}
+li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 16px;align-items:center;padding:16px 0;border-bottom:1px solid var(--line)}
+li .t{font-weight:600;font-size:17px}
+li .m{color:var(--mute);font-size:14px}
+li .acts{display:flex;gap:8px}
+li audio{grid-column:1/-1;width:100%}
+li.on{background:linear-gradient(90deg,var(--mint) 0 6px,transparent 6px);padding-left:14px}
+.day{font:700 14px "Space Grotesk",sans-serif;color:var(--mute);padding:22px 0 4px}
+.hide{display:none!important}
+.note{font-size:14px;color:var(--mute);max-width:60ch}
+.msg:empty{display:none}
+@media(max-width:600px){li{grid-template-columns:minmax(0,1fr)}}
+.acts{display:flex;flex-wrap:wrap;gap:8px}
+li .acts button{padding:0 12px}
+button.danger{border-color:#c62828;color:#c62828;background:transparent}
+button.danger.arm{background:#c62828;color:#fff}
+li .pick{display:flex;gap:12px;align-items:center}
+li .pick input{width:22px;height:22px;min-height:0}
+.tx{grid-column:1/-1;border:1.5px solid var(--line);border-radius:10px;padding:12px 14px}
+.tx pre{white-space:pre-wrap;font:15px/1.6 Inter,sans-serif;margin:8px 0 0;max-height:360px;overflow:auto}
+.tx summary{cursor:pointer;font-weight:600}
+.tools{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:0 0 8px}
+#keybox{display:grid;gap:10px;max-width:520px;margin:12px 0}
+.badge{font-size:12px;font-weight:600;background:var(--mint);color:#0b0b0b;border-radius:6px;padding:1px 6px;margin-left:6px}
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap bar">
+    <div>
+      <h1>Cardputer clips</h1>
+      <p id="sub">Your uploaded recordings, newest first.</p>
+    </div>
+    <div class="acts">
+      <button id="reload" class="ghost hide" type="button">Refresh</button>
+      <button id="out" class="ghost hide" type="button">Sign out</button>
+    </div>
+  </div>
+</header>
+<main class="wrap">
+  <div id="install" class="hide">
+    <p class="note">This player reaches your Supabase project, which an artifact page in the browser isn't allowed to do. Install it as a Mac app and open it from there.</p>
+    <button id="installBtn" type="button">Install as app</button>
+  </div>
+
+  <form id="login" class="hide" autocomplete="on">
+    <label>Supabase URL<input id="url" type="url" required value="https://yvtyaktvmtpojozgyxxr.supabase.co"></label>
+    <label>Anon (publishable) key<input id="anonkey" required autocomplete="off" spellcheck="false"></label>
+    <label>Device email<input id="email" type="email" required autocomplete="username" value="cardputer@kml.local"></label>
+    <label>Password<input id="password" type="password" required autocomplete="current-password"></label>
+    <div><button id="go" type="submit">Sign in</button></div>
+  </form>
+
+  <div class="tools hide" id="tools">
+    <button id="txSel" type="button" disabled>Transcribe selected</button>
+    <button id="sync" type="button" class="ghost">Sync to iPhone</button>
+    <button id="keyBtn" type="button" class="ghost">Gemini key</button>
+  </div>
+  <form id="keybox" class="hide">
+    <label>Gemini API key (from aistudio.google.com › Get API key). Kept in your Mac's Keychain.<input id="gkey" type="password" autocomplete="off" spellcheck="false" required></label>
+    <div class="acts"><button type="submit">Save key</button><button type="button" class="ghost" id="keyCancel">Cancel</button></div>
+  </form>
+  <div class="msg" id="msg"></div>
+  <ul id="list"></ul>
+</main>
+
+<script>
+{
+const $ = id => document.getElementById(id);
+const LS = {get(k){try{return localStorage.getItem(k)}catch{return null}},set(k,v){try{localStorage.setItem(k,v)}catch{}},del(k){try{localStorage.removeItem(k)}catch{}}};
+const KC = 'cardputer-clips';   // macOS Keychain service name for the saved sign-in
+let desktop = null, home = '', sess = null, cfg = null, clips = [], playing = null;
+
+function say(t, err){ const m=$('msg'); m.textContent=t||''; m.className='msg'+(err?' err':''); }
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+/* ---------- transport: fetch where allowed, else curl through the desktop app ---------- */
+let useCurl = false;
+const q = s => '"' + String(s).replace(/\\/g,'\\\\').replace(/"/g,'\\"').replace(/\n/g,'\\n') + '"';
+async function curl(method, url, headers, body, outFile, opt={}){
+  const lines = ['silent','show-error','url = '+q(url),'request = '+q(method),'write-out = "\\n%{http_code}"'];
+  for (const [k,v] of Object.entries(headers)) lines.push('header = '+q(k+': '+v));
+  if (body != null) lines.push('data-binary = '+q(body));
+  if (opt.dataFile) lines.push('data-binary = '+q('@'+opt.dataFile));
+  if (opt.dumpHeaders) lines.push('dump-header = '+q(opt.dumpHeaders));
+  if (outFile) lines.push('output = '+q(outFile));
+  const r = await desktop.childProcess.exec('/usr/bin/curl --config -', {input: lines.join('\n')+'\n', timeout: 600000});
+  if (r.code !== 0) throw new Error('curl: '+(r.stderr||'exit '+r.code).trim());
+  const i = r.stdout.lastIndexOf('\n');
+  return {status: +r.stdout.slice(i+1), text: r.stdout.slice(0,i)};
+}
+async function http(method, url, headers, body){
+  if (!useCurl){
+    try{
+      const r = await fetch(url, {method, headers, body});
+      return {status:r.status, text:await r.text()};
+    }catch(e){ if (!desktop?.childProcess) throw e; useCurl = true; }
+  }
+  return curl(method, url, headers, body);
+}
+async function getBytes(url, headers, cacheName){
+  if (!useCurl){
+    try{
+      const r = await fetch(url, {headers});
+      if (!r.ok) throw new Error('Download failed ('+r.status+'): '+(await r.text()).slice(0,200));
+      return new Uint8Array(await r.arrayBuffer());
+    }catch(e){ if (!desktop?.childProcess || e.message.startsWith('Download failed')) throw e; useCurl = true; }
+  }
+  const dir = home+'/Library/Caches/Cardputer clips';
+  await desktop.fs.mkdir(dir, {recursive:true});
+  const file = dir+'/'+cacheName;
+  if (!(await desktop.fs.exists(file))){
+    const part = file+'.part';
+    const r = await curl('GET', url, headers, null, part);
+    if (r.status !== 200){
+      let why=''; try{ why = await desktop.fs.readFile(part,'utf8'); }catch{}
+      await desktop.fs.rm(part,{force:true}).catch(()=>{});
+      throw new Error('Download failed ('+r.status+'): '+why.slice(0,200));
+    }
+    await desktop.fs.rename(part, file);
+  }
+  return await desktop.fs.readFile(file);
+}
+
+/* ---------- Supabase ---------- */
+async function auth(body, grant){
+  const r = await http('POST', cfg.url+'/auth/v1/token?grant_type='+grant, {'apikey':cfg.key,'Content-Type':'application/json'}, JSON.stringify(body));
+  const j = JSON.parse(r.text||'{}');
+  if (r.status !== 200) throw new Error(j.error_description || j.msg || j.message || ('Sign-in failed ('+r.status+')'));
+  sess = {token:j.access_token, refresh:j.refresh_token, exp:Date.now()+(j.expires_in||3600)*1000, uid:j.user?.id};
+  await keepRefresh(sess.refresh);
+}
+async function fresh(){
+  if (sess && Date.now() > sess.exp - 60000) await auth({refresh_token:sess.refresh}, 'refresh_token');
+  return {'apikey':cfg.key, 'Authorization':'Bearer '+sess.token};
+}
+async function api(method, path, body){
+  const h = await fresh();
+  if (body) h['Content-Type']='application/json';
+  const r = await http(method, cfg.url+path, h, body?JSON.stringify(body):undefined);
+  if (r.status >= 300) throw new Error(path.split('?')[0]+' failed ('+r.status+'): '+r.text.slice(0,200));
+  return JSON.parse(r.text||'null');
+}
+
+/* the refresh token lives in the macOS Keychain (desktop app) so you sign in once */
+async function keepRefresh(tok){
+  if (!desktop?.childProcess){ LS.set('cc.rt', tok); return; }
+  const a = cfg.email;
+  await desktop.childProcess.exec('/usr/bin/security add-generic-password -U -s '+KC+' -a "$A" -w "$T"', {env:{A:a,T:tok}}).catch(()=>{});
+}
+async function loadRefresh(){
+  if (!desktop?.childProcess) return LS.get('cc.rt');
+  if (!cfg?.email) return null;
+  const r = await desktop.childProcess.exec('/usr/bin/security find-generic-password -s '+KC+' -a "$A" -w', {env:{A:cfg.email}}).catch(()=>null);
+  return r && r.code===0 ? r.stdout.trim() : null;
+}
+async function dropRefresh(){
+  LS.del('cc.rt');
+  if (desktop?.childProcess && cfg?.email) await desktop.childProcess.exec('/usr/bin/security delete-generic-password -s '+KC+' -a "$A"', {env:{A:cfg.email}}).catch(()=>{});
+}
+
+/* ---------- IMA ADPCM WAV -> 16-bit PCM WAV ---------- */
+const STEP=[7,8,9,10,11,12,13,14,16,17,19,21,23,25,28,31,34,37,41,45,50,55,60,66,73,80,88,97,107,118,130,143,157,173,190,209,230,253,279,307,337,371,408,449,494,544,598,658,724,796,876,963,1060,1166,1282,1411,1552,1707,1878,2066,2272,2499,2749,3024,3327,3660,4026,4428,4871,5358,5894,6484,7132,7845,8630,9493,10442,11487,12635,13899,15289,16818,18500,20350,22385,24623,27086,29794,32767];
+const IDX=[-1,-1,-1,-1,2,4,6,8,-1,-1,-1,-1,2,4,6,8];
+function toPcmWav(u8){
+  const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+  const tag = (o) => String.fromCharCode(u8[o],u8[o+1],u8[o+2],u8[o+3]);
+  if (tag(0)!=='RIFF' || tag(8)!=='WAVE') throw new Error('Not a WAV file');
+  let fmt=null, data=null, o=12;
+  while (o+8 <= u8.length){
+    const id=tag(o), len=dv.getUint32(o+4,true);
+    if (id==='fmt ') fmt={tag:dv.getUint16(o+8,true),ch:dv.getUint16(o+10,true),rate:dv.getUint32(o+12,true),align:dv.getUint16(o+20,true),bits:dv.getUint16(o+22,true)};
+    if (id==='data'){ data={off:o+8,len:Math.min(len,u8.length-o-8)}; break; }
+    o += 8 + len + (len&1);
+  }
+  if (!fmt || !data) throw new Error('WAV has no fmt or data chunk');
+  if (fmt.tag===1) return u8;                     // already PCM
+  if (fmt.tag!==0x11 || fmt.ch!==1) throw new Error('Unsupported WAV format '+fmt.tag);
+  const A=fmt.align, spb=(A-4)*2+1, blocks=Math.floor(data.len/A), n=blocks*spb;
+  const out=new Uint8Array(44+n*2), od=new DataView(out.buffer), pcm=new Int16Array(out.buffer,44,n);
+  for (let b=0,s=0;b<blocks;b++){
+    let p=data.off+b*A, pred=dv.getInt16(p,true), idx=Math.min(88,Math.max(0,u8[p+2]));
+    pcm[s++]=pred;
+    for (let i=p+4;i<p+A;i++){
+      for (let h=0;h<2;h++){
+        const nib = h ? u8[i]>>4 : u8[i]&15, st=STEP[idx];
+        let d = st>>3; if(nib&4)d+=st; if(nib&2)d+=st>>1; if(nib&1)d+=st>>2;
+        pred = nib&8 ? pred-d : pred+d;
+        pred = pred>32767?32767:pred<-32768?-32768:pred;
+        idx += IDX[nib]; idx = idx<0?0:idx>88?88:idx;
+        pcm[s++]=pred;
+      }
+    }
+  }
+  const w=(o,s)=>{for(let i=0;i<4;i++)out[o+i]=s.charCodeAt(i)};
+  w(0,'RIFF'); od.setUint32(4,36+n*2,true); w(8,'WAVE'); w(12,'fmt ');
+  od.setUint32(16,16,true); od.setUint16(20,1,true); od.setUint16(22,1,true);
+  od.setUint32(24,fmt.rate,true); od.setUint32(28,fmt.rate*2,true); od.setUint16(32,2,true); od.setUint16(34,16,true);
+  w(36,'data'); od.setUint32(40,n*2,true);
+  return out;
+}
+self.toPcmWav = toPcmWav;   // for testing
+
+/* ---------- listing ---------- */
+function parseName(name){
+  const m = /(\d{4}-\d\d-\d\dT\d\d)-(\d\d)-(\d\d)Z_/.exec(name);
+  return m ? new Date(m[1]+':'+m[2]+':'+m[3]+'Z') : null;
+}
+const secsFromBytes = b => b>60 ? Math.round(Math.floor((b-60)/256)*505/16000) : null;
+async function loadClips(){
+  say('Loading clips…');
+  const [rows, objs] = await Promise.all([
+    api('GET','/rest/v1/recordings?select=object_path,minutes,seconds,bytes,started_at,uploaded_at&order=uploaded_at.desc&limit=1000').catch(e=>{console.warn(e);return [];}),
+    api('POST','/storage/v1/object/list/recordings',{prefix:sess.uid+'/',limit:1000,offset:0,sortBy:{column:'name',order:'desc'}}).catch(e=>{console.warn(e);return null;})
+  ]);
+  const byPath = new Map();
+  for (const r of rows||[]) byPath.set(r.object_path.replace(/^recordings\//,''), r);
+  const paths = objs ? objs.filter(o=>o.id).map(o=>({path:sess.uid+'/'+o.name, size:o.metadata?.size, created:o.created_at})) : [...byPath.keys()].map(p=>({path:p}));
+  clips = paths.map(({path,size,created})=>{
+    const r = byPath.get(path)||{}, named = parseName(path);
+    let start = r.started_at ? new Date(r.started_at) : named, approx = false;
+    if (!start){ const u = r.uploaded_at || created; if (u){ start = new Date(u); approx = true; } }
+    const bytes = r.bytes ?? size;
+    return {path, start, approx, secs: r.seconds ?? secsFromBytes(bytes), bytes, name: path.split('/').pop()};
+  }).sort((a,b)=>(b.start||0)-(a.start||0));
+  await markTranscripts();
+  render();
+  say(clips.length ? '' : 'No clips uploaded yet.');
+  if (LS.get('cc.sync')) syncPhone(true);
+}
+const dur = s => s==null ? '' : (s>=60 ? Math.floor(s/60)+' min' : '')+(s%60 ? (s>=60?' ':'')+Math.round(s%60)+' s' : '');
+function render(){
+  let day='', html='';
+  clips.forEach((c,i)=>{
+    const d = c.start ? (c.approx?'Uploaded ':'')+c.start.toLocaleDateString(undefined,{weekday:'long',day:'numeric',month:'long',year:'numeric'}) : 'Unknown date';
+    if (d!==day){ day=d; html += '<li class="day">'+esc(d)+'</li>'; }
+    const t = c.start ? (c.approx?'Uploaded ':'')+c.start.toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'}) : esc(c.name);
+    const meta = [dur(c.secs), c.bytes ? (c.bytes/1048576).toFixed(1)+' MB' : '', c.approx ? 'clock not set when recorded' : ''].filter(Boolean).join(' · ');
+    html += '<li data-i="'+i+'"><label class="pick">'+(desktop?.childProcess?'<input type="checkbox" aria-label="Select clip">':'')+'<span><span class="t">'+esc(t)+'</span>'+(c.tx!=null?'<span class="badge">Transcript</span>':'')+'<br><span class="m">'+esc(meta)+'</span></span></label>'
+         + '<div class="acts"><button type="button" data-a="play">Play</button>'+(desktop?.childProcess||c.tx!=null?'<button type="button" class="ghost" data-a="tx">'+(c.tx!=null?'Transcript':'Transcribe')+'</button>':'')+'<button type="button" class="ghost" data-a="save">Save WAV</button><button type="button" class="danger" data-a="del">Delete</button></div></li>';
+  });
+  $('list').innerHTML = html;
+  $('tools').classList.toggle('hide', !clips.length || !desktop?.childProcess);
+  updSel();
+}
+function updSel(){ const n = $('list').querySelectorAll('input[type=checkbox]:checked').length; $('txSel').disabled = !n; $('txSel').textContent = n ? 'Transcribe selected ('+n+')' : 'Transcribe selected'; }
+const clipUrl = c => cfg.url+'/storage/v1/object/authenticated/recordings/'+c.path.split('/').map(encodeURIComponent).join('/');
+const cacheDir = () => home+'/Library/Caches/Cardputer clips';
+const outDir = () => home+'/Downloads/Cardputer clips';
+const base = c => c.name.replace(/\.wav$/,'');
+async function pcmFor(c, btn){
+  const label = btn.textContent; btn.disabled = true; btn.textContent = 'Fetching…';
+  try{
+    const raw = await getBytes(clipUrl(c), await fresh(), c.path.replace(/\//g,'_'));
+    btn.textContent = 'Decoding…';
+    await new Promise(r=>setTimeout(r,20));
+    return toPcmWav(raw);
+  } finally { btn.disabled = false; btn.textContent = label; }
+}
+
+/* ---------- delete ---------- */
+async function del(c, li){
+  say('Deleting '+c.name+'…');
+  const gone = await api('DELETE','/storage/v1/object/recordings',{prefixes:[c.path]});
+  if (!Array.isArray(gone) || !gone.length) throw new Error('Supabase did not delete the file. The project needs a delete policy for the device user (see the SQL in Claude\'s message).');
+  await api('DELETE','/rest/v1/recordings?object_path=eq.'+encodeURIComponent('recordings/'+c.path)).catch(e=>console.warn(e));
+  if (desktop?.fs) await desktop.fs.rm(cacheDir()+'/'+c.path.replace(/\//g,'_'),{force:true}).catch(()=>{});
+  if (playing?.li===li){ playing.audio.pause(); playing=null; }
+  clips = clips.filter(x=>x!==c); render();
+  say('Deleted '+c.name+'.');
+}
+
+/* ---------- transcription with Gemini (key in the macOS Keychain) ---------- */
+const GKC = 'cardputer-clips-gemini', G = 'https://generativelanguage.googleapis.com';
+let gkey = null, gmodel = null;
+async function getKey(){
+  if (gkey) return gkey;
+  const r = await desktop.childProcess.exec('/usr/bin/security find-generic-password -s '+GKC+' -a gemini -w').catch(()=>null);
+  return gkey = (r && r.code===0 ? r.stdout.trim() : null);
+}
+async function markTranscripts(){
+  if (!desktop?.fs) return;
+  for (const c of clips){
+    const f = cacheDir()+'/'+base(c)+'.txt';
+    c.tx = (await desktop.fs.exists(f).catch(()=>false)) ? await desktop.fs.readFile(f,'utf8').catch(()=>null) : null;
+  }
+}
+async function pickModel(key){
+  if (gmodel) return gmodel;
+  const r = await curl('GET', G+'/v1beta/models?pageSize=1000', {'x-goog-api-key':key});
+  if (r.status!==200) throw new Error('Gemini key rejected ('+r.status+'): '+r.text.slice(0,200));
+  const names = (JSON.parse(r.text).models||[]).filter(m=>(m.supportedGenerationMethods||[]).includes('generateContent')).map(m=>m.name.replace('models/',''));
+  const v = n => (n.match(/gemini-(\d+(?:\.\d+)?)/)||[])[1]*1||0;
+  const flash = names.filter(n=>/^gemini-[\d.]+-flash$/.test(n)).sort((a,b)=>v(b)-v(a));
+  return gmodel = flash[0] || names.filter(n=>/flash/.test(n) && !/lite|image|tts|live|audio/.test(n)).sort((a,b)=>v(b)-v(a))[0] || 'gemini-flash-latest';
+}
+const PROMPT = 'Transcribe this audio recording verbatim. Write every word in the language it was spoken in and never translate. The speech may be English, Mandarin, Cantonese or a mix that switches mid-sentence: keep English words in English and Chinese words in Chinese characters. Write Cantonese as spoken Cantonese in Traditional Chinese characters (for example 佢、唔、係、嘅), not converted to standard written Chinese. Write Mandarin in Simplified Chinese characters. Put a [MM:SS] timestamp at the start of each paragraph. If more than one person speaks, label them Speaker 1, Speaker 2 and so on. Mark long silences as (silence) and unclear words as (inaudible). Output only the transcript.';
+async function transcribe(c, btn){
+  const key = await getKey();
+  if (!key){ showKey(true); throw new Error('Add your Gemini API key first.'); }
+  const wav = await pcmFor(c, btn);
+  const label = btn.textContent; btn.disabled = true;
+  try{
+    btn.textContent = 'Uploading…';
+    const f = cacheDir()+'/'+base(c)+'.pcm.wav', hd = cacheDir()+'/upload-headers.txt';
+    await desktop.fs.mkdir(cacheDir(),{recursive:true});
+    await desktop.fs.writeFile(f, wav);
+    const model = await pickModel(key);
+    let r = await curl('POST', G+'/upload/v1beta/files', {'x-goog-api-key':key,'X-Goog-Upload-Protocol':'resumable','X-Goog-Upload-Command':'start','X-Goog-Upload-Header-Content-Length':String(wav.length),'X-Goog-Upload-Header-Content-Type':'audio/wav','Content-Type':'application/json'}, JSON.stringify({file:{display_name:c.name}}), null, {dumpHeaders:hd});
+    const up = ((await desktop.fs.readFile(hd,'utf8')).match(/^x-goog-upload-url:\s*(\S+)/mi)||[])[1];
+    if (r.status!==200 || !up) throw new Error('Gemini upload start failed ('+r.status+'): '+r.text.slice(0,200));
+    r = await curl('POST', up, {'Content-Length':String(wav.length),'X-Goog-Upload-Offset':'0','X-Goog-Upload-Command':'upload, finalize'}, null, null, {dataFile:f});
+    await desktop.fs.rm(f,{force:true}).catch(()=>{});
+    if (r.status!==200) throw new Error('Gemini upload failed ('+r.status+'): '+r.text.slice(0,200));
+    let file = JSON.parse(r.text).file;
+    btn.textContent = 'Processing…';
+    for (let i=0; file.state==='PROCESSING' && i<120; i++){
+      await new Promise(s=>setTimeout(s,3000));
+      const g = await curl('GET', G+'/v1beta/'+file.name, {'x-goog-api-key':key});
+      if (g.status===200) file = JSON.parse(g.text);
+    }
+    if (file.state==='FAILED') throw new Error('Gemini could not read the audio.');
+    btn.textContent = 'Transcribing…';
+    r = await curl('POST', G+'/v1beta/models/'+model+':generateContent', {'x-goog-api-key':key,'Content-Type':'application/json'},
+      JSON.stringify({contents:[{parts:[{text:PROMPT},{file_data:{mime_type:'audio/wav',file_uri:file.uri}}]}]}));
+    curl('DELETE', G+'/v1beta/'+file.name, {'x-goog-api-key':key}).catch(()=>{});
+    const j = JSON.parse(r.text||'{}');
+    if (r.status!==200) throw new Error('Gemini error ('+r.status+'): '+(j.error?.message||r.text).slice(0,300));
+    const text = (j.candidates?.[0]?.content?.parts||[]).map(p=>p.text||'').join('').trim() || '(no transcript returned: '+(j.candidates?.[0]?.finishReason||'unknown')+')';
+    c.tx = text;
+    await desktop.fs.writeFile(cacheDir()+'/'+base(c)+'.txt', text, 'utf8');
+    await desktop.fs.mkdir(outDir(),{recursive:true});
+    await desktop.fs.writeFile(outDir()+'/'+base(c)+'.txt', text, 'utf8');
+    if (LS.get('cc.sync')) desktop.fs.writeFile(icloud()+'/Cardputer clips/'+niceName(c)+'.txt', text, 'utf8').catch(()=>{});
+    return text;
+  } finally { btn.disabled = false; btn.textContent = label; }
+}
+function showTx(c, li){
+  li.querySelector('.tx')?.remove();
+  const box = document.createElement('div'); box.className='tx';
+  box.innerHTML = '<details open><summary>Transcript</summary><pre></pre><div class="acts"><button type="button" class="ghost" data-a="copy">Copy</button><button type="button" class="ghost" data-a="redo">Transcribe again</button></div></details>';
+  box.querySelector('pre').textContent = c.tx;
+  li.appendChild(box);
+}
+function markDone(li){ const b=li.querySelector('[data-a=tx]'); b.textContent='Transcript'; if(!li.querySelector('.badge')) li.querySelector('.t').insertAdjacentHTML('afterend','<span class="badge">Transcript</span>'); }
+function showKey(on){ $('keybox').classList.toggle('hide', !on); if (on) $('gkey').focus(); }
+$('keyBtn').onclick = () => showKey($('keybox').classList.contains('hide'));
+$('keyCancel').onclick = () => showKey(false);
+$('keybox').addEventListener('submit', async e=>{
+  e.preventDefault();
+  const k = $('gkey').value.trim(); if (!k) return;
+  try{
+    await pickModel(k);
+    const r = await desktop.childProcess.exec('/usr/bin/security add-generic-password -U -s '+GKC+' -a gemini -w "$K"', {env:{K:k}});
+    if (r.code!==0) throw new Error('Keychain: '+r.stderr.trim());
+    gkey = k; $('gkey').value=''; showKey(false); say('Gemini key saved in your Keychain. Using '+gmodel+'.');
+  }catch(err){ gmodel = null; say(err.message, true); }
+});
+$('txSel').onclick = async () => {
+  const lis = [...$('list').querySelectorAll('input[type=checkbox]:checked')].map(x=>x.closest('li'));
+  $('txSel').disabled = true;
+  let done = 0;
+  for (const li of lis){
+    const c = clips[+li.dataset.i], b = li.querySelector('[data-a=tx]');
+    try{ say('Transcribing '+(done+1)+' of '+lis.length+'…'); await transcribe(c, b); showTx(c, li); markDone(li); li.querySelector('input').checked=false; done++; }
+    catch(err){ say(err.message, true); break; }
+  }
+  if (done===lis.length) say('Transcribed '+done+' clip'+(done>1?'s':'')+'. Text files are in Downloads › Cardputer clips.');
+  updSel();
+};
+$('list').addEventListener('change', updSel);
+
+$('list').addEventListener('click', async e=>{
+  const btn = e.target.closest('button'); if (!btn) return;
+  const li = btn.closest('li[data-i]'), c = clips[+li.dataset.i], a = btn.dataset.a;
+  try{
+    say('');
+    if (a==='play'){
+      if (playing){ playing.audio.pause(); URL.revokeObjectURL(playing.audio.src); playing.audio.remove(); playing.li.classList.remove('on'); const same = playing.li===li; playing=null; if (same) return; }
+      const wav = await pcmFor(c, btn);
+      const audio = document.createElement('audio');
+      audio.controls = true; audio.src = URL.createObjectURL(new Blob([wav],{type:'audio/wav'}));
+      li.insertBefore(audio, li.querySelector('.tx')); li.classList.add('on'); playing = {audio, li};
+      await audio.play().catch(()=>{});
+    } else if (a==='save'){
+      const wav = await pcmFor(c, btn);
+      const name = base(c)+'.wav';
+      if (desktop?.fs){
+        await desktop.fs.mkdir(outDir(),{recursive:true});
+        await desktop.fs.writeFile(outDir()+'/'+name, wav);
+        say('Saved to Downloads › Cardputer clips › '+name);
+        desktop.shell.showItemInFolder(outDir()+'/'+name).catch(()=>{});
+      } else {
+        const l = document.createElement('a'); l.href = URL.createObjectURL(new Blob([wav],{type:'audio/wav'})); l.download = name; l.click();
+        setTimeout(()=>URL.revokeObjectURL(l.href), 60000);
+      }
+    } else if (a==='tx'){
+      if (!desktop?.childProcess) throw new Error('Transcription works in the installed Mac app.');
+      if (c.tx!=null){ if (li.querySelector('.tx')) li.querySelector('.tx').remove(); else showTx(c, li); return; }
+      await transcribe(c, btn); showTx(c, li); markDone(li);
+    } else if (a==='redo'){
+      await transcribe(c, li.querySelector('[data-a=tx]')); showTx(c, li);
+    } else if (a==='copy'){
+      await navigator.clipboard.writeText(c.tx); btn.textContent='Copied';
+    } else if (a==='del'){
+      if (!btn.classList.contains('arm')){
+        btn.classList.add('arm'); btn.textContent='Delete for good?';
+        setTimeout(()=>{ btn.classList.remove('arm'); btn.textContent='Delete'; }, 4000);
+        return;
+      }
+      btn.disabled = true; await del(c, li);
+    }
+  }catch(err){ say(err.message, true); if (a==='del'){ btn.disabled=false; btn.classList.remove('arm'); btn.textContent='Delete'; } }
+});
+
+/* ---------- sync to iPhone through iCloud Drive (compact .m4a via macOS afconvert) ---------- */
+const icloud = () => home+'/Library/Mobile Documents/com~apple~CloudDocs';
+const pad = n => String(n).padStart(2,'0');
+function niceName(c){
+  if (!c.start) return base(c);
+  const d = c.start;
+  return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())+' '+pad(d.getHours())+'.'+pad(d.getMinutes())+(c.approx?' uploaded':'')+(c.secs?' ('+dur(c.secs)+')':'');
+}
+let syncing = false;
+async function syncPhone(auto){
+  if (syncing || !desktop?.childProcess) return;
+  if (!(await desktop.fs.exists(icloud()).catch(()=>false))){ if (!auto) say('iCloud Drive is not turned on for this Mac (System Settings › your name › iCloud › iCloud Drive).', true); return; }
+  syncing = true; const b = $('sync'); b.disabled = true;
+  const dir = icloud()+'/Cardputer clips';
+  let added = 0;
+  try{
+    await desktop.fs.mkdir(dir,{recursive:true});
+    for (let i=0;i<clips.length;i++){
+      const c = clips[i], n = niceName(c), out = dir+'/'+n+'.m4a';
+      if (c.tx!=null && !(await desktop.fs.exists(dir+'/'+n+'.txt'))) await desktop.fs.writeFile(dir+'/'+n+'.txt', c.tx, 'utf8');
+      if (await desktop.fs.exists(out)) continue;
+      b.textContent = 'Syncing '+(i+1)+' of '+clips.length+'…';
+      const raw = await getBytes(clipUrl(c), await fresh(), c.path.replace(/\//g,'_'));
+      const tmp = cacheDir()+'/sync.wav';
+      await desktop.fs.writeFile(tmp, toPcmWav(raw));
+      const env = {env:{I:tmp,O:out+'.part.m4a'}, timeout:600000};
+      let r = await desktop.childProcess.exec('/usr/bin/afconvert -f m4af -d aac -b 32000 "$I" "$O"', env);
+      if (r.code!==0) r = await desktop.childProcess.exec('/usr/bin/afconvert -f m4af -d aac "$I" "$O"', env);
+      await desktop.fs.rm(tmp,{force:true}).catch(()=>{});
+      if (r.code!==0) throw new Error('Converting '+c.name+' failed: '+(r.stderr||'').trim());
+      await desktop.fs.rename(out+'.part.m4a', out);
+      added++;
+    }
+    LS.set('cc.sync','1');
+    say(added ? 'Synced '+added+' new clip'+(added>1?'s':'')+' to iCloud Drive › Cardputer clips. On your iPhone open Files › iCloud Drive › Cardputer clips.' : (auto ? '' : 'iPhone copy is up to date.'));
+  }catch(err){ say(err.message, true); }
+  finally{ syncing = false; b.disabled = false; b.textContent = 'Sync to iPhone'; }
+}
+$('sync').onclick = () => syncPhone(false);
+
+/* ---------- sign-in flow ---------- */
+function showSignedIn(on){
+  $('login').classList.toggle('hide', on);
+  $('reload').classList.toggle('hide', !on);
+  $('tools').classList.toggle('hide', !on || !desktop?.childProcess);
+  $('out').classList.toggle('hide', !on);
+  if (!on) $('list').innerHTML='';
+}
+$('login').addEventListener('submit', async e=>{
+  e.preventDefault();
+  cfg = {url:$('url').value.trim().replace(/\/+$/,''), key:$('anonkey').value.trim(), email:$('email').value.trim()};
+  LS.set('cc.cfg', JSON.stringify(cfg));
+  $('go').disabled = true; say('Signing in…');
+  try{
+    await auth({email:cfg.email, password:$('password').value}, 'password');
+    $('password').value = '';
+    showSignedIn(true); await loadClips();
+  }catch(err){ say(err.message, true); }
+  finally{ $('go').disabled = false; }
+});
+$('reload').onclick = () => loadClips().catch(err=>say(err.message,true));
+$('out').onclick = async () => { await dropRefresh(); sess=null; clips=[]; showSignedIn(false); say('Signed out.'); };
+
+function drawIcon(){
+  const c=document.createElement('canvas'); c.width=c.height=256; const x=c.getContext('2d');
+  x.fillStyle='#b8f5d0'; x.beginPath(); x.roundRect(8,8,240,240,56); x.fill();
+  x.fillStyle='#0b0b0b'; [40,90,150,110,180,70,120,60].forEach((h,i)=>{ x.beginPath(); x.roundRect(46+i*22,128-h/2,12,h,6); x.fill(); });
+  return c.toDataURL('image/png');
+}
+
+async function start(){
+  try{ cfg = JSON.parse(LS.get('cc.cfg')||'null'); }catch{}
+  if (cfg){ $('url').value=cfg.url; $('anonkey').value=cfg.key; $('email').value=cfg.email; }
+  desktop = await (window.claude?.use ? claude.use('desktop').catch(()=>null) : null);
+  if (desktop?.fs){
+    desktop.app.dock.setIcon(drawIcon()).catch(()=>{});
+    desktop.window.setOptions({titleBarStyle:'hiddenInset', dragHeight:36, width:760, height:720, minWidth:420, minHeight:420}).catch(()=>{});
+    try{ home = await desktop.os.homedir(); }catch(e){ say('Allow full access when asked; the app needs it to reach Supabase and save files. ('+e.message+')', true); }
+    const tok = await loadRefresh();
+    if (tok){ try{ say('Signing in…'); await auth({refresh_token:tok}, 'refresh_token'); showSignedIn(true); await loadClips(); return; }catch(e){ say('Saved sign-in expired; sign in again.', true); } }
+    $('login').classList.remove('hide');
+    return;
+  }
+  // Not in the desktop app: try a direct request (works when the file is opened locally).
+  let online = false;
+  try{ await fetch('https://yvtyaktvmtpojozgyxxr.supabase.co/auth/v1/health',{method:'GET'}); online = true; }catch{}
+  if (online){
+    for (const id of ['sync','keyBtn','txSel']) $(id).classList.add('hide');
+    const tok = cfg && await loadRefresh();
+    if (tok){ try{ say('Signing in…'); await auth({refresh_token:tok}, 'refresh_token'); showSignedIn(true); await loadClips(); return; }catch(e){ LS.del('cc.rt'); say('Saved sign-in expired; sign in again.', true); } }
+    $('login').classList.remove('hide'); return;
+  }
+  const st = await desktop?.install?.state?.().catch(()=>'unavailable');
+  $('install').classList.remove('hide');
+  if (st==='installed' && desktop.install.open){ $('installBtn').textContent='Open app'; $('installBtn').onclick=()=>desktop.install.open(); }
+  else if (st==='available'){ $('installBtn').onclick=()=>desktop.install.request().then(s=>{ if(s==='installed') say('Installed. Open “Cardputer clips” from your Applications or the Claude app.'); }); }
+  else { $('installBtn').classList.add('hide'); say('Open this page in the Claude desktop app on your Mac and choose Install as app.'); }
+}
+start();
+}
+</script>
+</body>
+</html>
